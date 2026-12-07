@@ -122,6 +122,10 @@ QString unescapeMountField(const QByteArray &raw) {
     return QString::fromUtf8(out);
 }
 
+bool coversPath(const QString &ancestor, const QString &path) {
+    return path == ancestor || ancestor == "/" || path.startsWith(ancestor + '/');
+}
+
 // Whether two device paths name the same block device (directly, or through
 // symlinks such as /dev/mapper/luks-... -> /dev/dm-1).
 bool sameDevice(const QString &a, const QString &b) {
@@ -767,18 +771,26 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
 
 QList<Places::Mount> Places::physicalMountsFromMountInfo(const QByteArray &mountInfo) {
     struct Entry {
+        int id = -1;
+        int parentId = -1;
         QString root;
         QString device;
         QString type;
     };
     QList<Entry> entries;
-    QHash<QString, qsizetype> topmost;
+    QHash<int, qsizetype> byId;
+    QHash<int, QList<qsizetype>> childrenOf;
 
     for (const QByteArray &line : mountInfo.split('\n')) {
         if (line.isEmpty())
             continue;
         const QList<QByteArray> fields = line.split(' ');
         if (fields.size() < 9)
+            continue;
+        bool idOk = false, parentOk = false;
+        const int id = fields.at(0).toInt(&idOk);
+        const int parentId = fields.at(1).toInt(&parentOk);
+        if (!idOk || !parentOk)
             continue;
         qsizetype sep = -1;
         for (qsizetype i = 6; i < fields.size(); ++i) {
@@ -795,14 +807,42 @@ QList<Places::Mount> Places::physicalMountsFromMountInfo(const QByteArray &mount
         const QString root = QDir::cleanPath(rawRoot);
         const QString type = unescapeMountField(fields.at(sep + 1));
         const QString device = unescapeMountField(fields.at(sep + 2));
-        topmost.insert(root, entries.size());
-        entries << Entry{root, device, type};
+        const qsizetype index = entries.size();
+        entries << Entry{id, parentId, root, device, type};
+        byId.insert(id, index);
+        if (parentId != id)
+            childrenOf[parentId] << index;
     }
+
+    // A mount is hidden if a child covers its own path or if, along its
+    // parent_id chain, a sibling covers the ancestor mount point leading to it.
+    auto isCovered = [&](qsizetype index) {
+        QSet<int> visited;
+        qsizetype cur = index;
+        qsizetype via = -1;
+        while (true) {
+            const Entry &e = entries.at(cur);
+            if (visited.contains(e.id))
+                break;
+            visited.insert(e.id);
+            const QString &stepRoot = via < 0 ? e.root : entries.at(via).root;
+            for (const qsizetype child : childrenOf.value(e.id)) {
+                if (child != via && coversPath(entries.at(child).root, stepRoot))
+                    return true;
+            }
+            const auto parent = byId.constFind(e.parentId);
+            if (parent == byId.cend())
+                break;
+            via = cur;
+            cur = parent.value();
+        }
+        return false;
+    };
 
     QList<Mount> physical;
     for (qsizetype i = 0; i < entries.size(); ++i) {
         const Entry &e = entries.at(i);
-        if (topmost.value(e.root) != i || !isPhysicalMount(e.root, e.device, e.type))
+        if (!isPhysicalMount(e.root, e.device, e.type) || isCovered(i))
             continue;
         physical << Mount{e.root, e.device, e.type, {}};
     }

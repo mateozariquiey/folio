@@ -132,9 +132,9 @@ private:
     // asks each filesystem, and a network one (an NFS or SMB server that's
     // gone away) can take its time answering, or never answer.
     static QList<Mount> readMounts();
-    // Parses /proc/self/mountinfo, resolves stacked mounts so later entries at
-    // the same mount point win, and returns only topmost physical block mounts
-    // without probing any filesystem.
+    // Parses /proc/self/mountinfo, resolves stacked and ancestor-covered mounts
+    // via mount_id/parent_id, and returns only reachable topmost physical block
+    // mounts without probing any filesystem.
     static QList<Mount> physicalMountsFromMountInfo(const QByteArray &mountInfo);
     void mountsRead();
     void refreshPinned();
