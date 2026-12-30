@@ -753,7 +753,7 @@ QList<Places::Mount> Places::physicalMounts(const QString &mountTable) {
     // Later entries cover earlier ones at the same path and below it.
     QMap<QString, Mount> mounts;
     size_t count = 0;
-    GUnixMountEntry **entries = g_unix_mounts_get_from_file(QFile::encodeName(mountTable).constData(), nullptr, &count);
+    GUnixMountEntry **entries = g_unix_mount_entries_get_from_file(QFile::encodeName(mountTable).constData(), nullptr, &count);
     for (size_t i = 0; i < count; ++i) {
         const Mount mount{QDir::cleanPath(QFile::decodeName(g_unix_mount_entry_get_mount_path(entries[i]))),
                           QFile::decodeName(g_unix_mount_entry_get_device_path(entries[i])),
